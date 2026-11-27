@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.env
+*.env
+/tmp/
+output/
+*.mp4
+*.png
+*.jpg
+*.jpeg
+
