@@ -1,0 +1,102 @@
+```yaml
+name: Render YouTube Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      chat_id:
+        description: "Telegram chat ID"
+        required: true
+        type: string
+      session_id:
+        description: "Supabase shorts_sessions ID"
+        required: true
+        type: string
+      callback_url:
+        description: "n8n webhook callback URL"
+        required: true
+        type: string
+      payload:
+        description: "JSON string of final_production_payload"
+        required: true
+        type: string
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout runner repo
+        uses: actions/checkout@v4
+        with:
+          path: runner
+
+      - name: Checkout skill & templates repo
+        uses: actions/checkout@v4
+        with:
+          repository: claudeagent59-cyber/claude-animated-shorts
+          path: skill-repo
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system & Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core jq
+          pip install --quiet requests edge-tts pillow
+
+      - name: Render video, thumbnail & upload to Supabase
+        id: render_step
+        env:
+          CHAT_ID: ${{ inputs.chat_id }}
+          SESSION_ID: ${{ inputs.session_id }}
+          PAYLOAD_JSON: ${{ inputs.payload }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+        run: |
+          python runner/scripts/render_short.py
+
+      - name: Notify n8n callback webhook
+        if: always()
+        env:
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          RENDER_CALLBACK_SECRET: ${{ secrets.RENDER_CALLBACK_SECRET }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          SESSION_ID: ${{ inputs.session_id }}
+          STATUS: ${{ steps.render_step.outputs.status || 'failed' }}
+          VIDEO_URL: ${{ steps.render_step.outputs.video_url || '' }}
+          THUMBNAIL_URL: ${{ steps.render_step.outputs.thumbnail_url || '' }}
+          TITLE: ${{ steps.render_step.outputs.title || '' }}
+          DESCRIPTION: ${{ steps.render_step.outputs.description || '' }}
+          TAGS_JSON: ${{ steps.render_step.outputs.tags_json || '[]' }}
+          ERROR_MSG: ${{ steps.render_step.outputs.error || 'Render step failed' }}
+        run: |
+          BODY=$(jq -n \
+            --arg chat_id "$CHAT_ID" \
+            --arg session_id "$SESSION_ID" \
+            --arg status "$STATUS" \
+            --arg video_url "$VIDEO_URL" \
+            --arg thumbnail_url "$THUMBNAIL_URL" \
+            --arg title "$TITLE" \
+            --arg description "$DESCRIPTION" \
+            --argjson tags "$TAGS_JSON" \
+            --arg error "$ERROR_MSG" \
+            '{
+              chat_id: $chat_id,
+              session_id: $session_id,
+              status: $status,
+              video_url: $video_url,
+              thumbnail_url: $thumbnail_url,
+              title: $title,
+              description: $description,
+              tags: $tags,
+              error: (if $status == "completed" then "" else $error end)
+            }')
+
+          curl -fsS -X POST "$CALLBACK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-Render-Secret: $RENDER_CALLBACK_SECRET" \
+            -d "$BODY"
