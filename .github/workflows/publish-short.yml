@@ -1,0 +1,85 @@
+name: Publish YouTube Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      chat_id:
+        description: Telegram chat ID
+        required: true
+        type: string
+      session_id:
+        description: Supabase session ID containing the rendered assets
+        required: true
+        type: string
+      video_url:
+        description: Full-quality video URL from the render workflow
+        required: true
+        type: string
+      thumbnail_url:
+        description: Thumbnail URL from the render workflow
+        required: true
+        type: string
+      title:
+        description: YouTube video title
+        required: true
+        type: string
+      description:
+        description: YouTube video description
+        required: true
+        type: string
+      tags:
+        description: JSON array of tags or comma-separated tags
+        required: true
+        type: string
+      privacy_status:
+        description: YouTube visibility
+        required: false
+        default: private
+        type: choice
+        options:
+          - private
+          - unlisted
+          - public
+      callback_url:
+        description: Optional completion callback URL
+        required: false
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout runner repository
+        uses: actions/checkout@v4
+        with:
+          repository: claudeagent59-cyber/shorts-video-runner-1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Publish video and clean up rendered assets
+        env:
+          CHAT_ID: ${{ inputs.chat_id }}
+          SESSION_ID: ${{ inputs.session_id }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          THUMBNAIL_URL: ${{ inputs.thumbnail_url }}
+          TITLE: ${{ inputs.title }}
+          DESCRIPTION: ${{ inputs.description }}
+          TAGS: ${{ inputs.tags }}
+          PRIVACY_STATUS: ${{ inputs.privacy_status }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          RENDER_CALLBACK_SECRET: ${{ secrets.RENDER_CALLBACK_SECRET }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+        run: python scripts/publish_short.py
