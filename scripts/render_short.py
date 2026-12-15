@@ -196,7 +196,7 @@ def main() -> None:
             text=True,
         )
 
-        preview_video = WORK_DIR / "preview.mp4"
+        preview_video = WORK_DIR / "short_preview.mp4"
         encode_preview(full_video, preview_video)
         video_url = upload_to_supabase(full_video, f"{session_id}/short.mp4", "video/mp4")
         preview_url = upload_to_supabase(
@@ -216,7 +216,8 @@ def main() -> None:
     except Exception as exc:
         set_output("status", "failed")
         set_output("error", str(exc)[:500])
-        raise
+        print(f"Render failed: {str(exc)[:500]}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
