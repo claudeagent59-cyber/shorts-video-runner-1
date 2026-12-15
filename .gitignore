@@ -221,7 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-.env
 *.env
 /tmp/
 output/
@@ -234,6 +233,5 @@ output/
 *.mp3
 out/
 tmp/
-/tmp/
 node_modules/
 
