@@ -229,4 +229,11 @@ output/
 *.png
 *.jpg
 *.jpeg
+.env.*
+*.wav
+*.mp3
+out/
+tmp/
+/tmp/
+node_modules/
 
