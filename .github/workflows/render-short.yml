@@ -120,3 +120,8 @@ jobs:
             -H "X-Render-Secret: $RENDER_CALLBACK_SECRET" \
             --data "$BODY" \
             -- "$CALLBACK_URL"
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+
