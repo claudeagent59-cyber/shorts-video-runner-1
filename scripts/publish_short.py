@@ -151,9 +151,13 @@ def main() -> None:
     video_id = ""
     youtube_url = ""
     try:
-        video_id, youtube_url = publish()
-        delete_supabase_assets(os.environ["SESSION_ID"])
-        status = "completed"
+        if not os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip():
+            print("YouTube upload skipped: YOUTUBE_REFRESH_TOKEN is not set")
+            status = "skipped"
+        else:
+            video_id, youtube_url = publish()
+            delete_supabase_assets(os.environ["SESSION_ID"])
+            status = "completed"
     except Exception as exc:
         error = str(exc)[:1000]
         print(f"Publishing failed: {error}", file=sys.stderr)
@@ -183,7 +187,7 @@ def main() -> None:
                 error = str(exc)[:1000]
             status = "failed"
 
-    if status != "completed":
+    if status == "failed":
         raise SystemExit(1)
 
 

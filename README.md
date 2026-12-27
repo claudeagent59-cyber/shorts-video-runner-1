@@ -52,6 +52,7 @@ The `publish-short.yml` workflow downloads the full-quality video and thumbnail
 on the GitHub Actions runner, uploads them through the YouTube Data API v3,
 applies the custom thumbnail, then deletes the three Supabase storage objects
 for that session. Artifacts remain in storage if publishing fails, so the
-workflow can be retried. When configured, the script posts the YouTube video ID,
-URL, status, and any error to the callback URL using the
-`X-Render-Secret` header.
+workflow can be retried. If `YOUTUBE_REFRESH_TOKEN` is empty, the workflow
+skips YouTube and leaves the Supabase assets in place. When configured, the
+script posts the YouTube video ID, URL, status, and any error to the callback
+URL using the `X-Render-Secret` header.
