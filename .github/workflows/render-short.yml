@@ -56,6 +56,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r runner/requirements.txt
 
+      - name: Validate Supabase upload configuration
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+        run: |
+          URL_SET=no
+          KEY_SET=no
+          BUCKET_SET=no
+          [ -n "$SUPABASE_URL" ] && URL_SET=yes
+          [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && KEY_SET=yes
+          [ -n "$SUPABASE_BUCKET" ] && BUCKET_SET=yes
+          echo "URL_SET=$URL_SET"
+          echo "KEY_SET=$KEY_SET"
+          echo "BUCKET_SET=$BUCKET_SET"
+          if [ "$URL_SET" != yes ] || [ "$KEY_SET" != yes ] || [ "$BUCKET_SET" != yes ]; then
+            echo "::error::Supabase upload configuration is incomplete. Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_BUCKET."
+            exit 1
+          fi
+
       - name: Render video and upload assets
         id: render_step
         env:
@@ -120,8 +140,4 @@ jobs:
             -H "X-Render-Secret: $RENDER_CALLBACK_SECRET" \
             --data "$BODY" \
             -- "$CALLBACK_URL"
-env:
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-  SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
 

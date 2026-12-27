@@ -73,9 +73,16 @@ def render_scene_frame(scene: dict, index: int, out_png: Path) -> None:
 
 
 def upload_to_supabase(local_path: Path, remote_path: str, content_type: str) -> str:
-    supabase_url = os.environ["SUPABASE_URL"].rstrip("/")
-    service_key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-    bucket = os.environ["SUPABASE_BUCKET"]
+    supabase_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    bucket = os.environ.get("SUPABASE_BUCKET", "").strip().strip("/")
+    if not supabase_url.startswith("https://"):
+        raise ValueError("SUPABASE_URL must start with https://")
+    if not service_key:
+        raise ValueError("SUPABASE_SERVICE_ROLE_KEY must not be empty")
+    if not bucket:
+        raise ValueError("SUPABASE_BUCKET must not be empty")
+
     encoded_path = quote(remote_path, safe="/")
     response = requests.post(
         f"{supabase_url}/storage/v1/object/{quote(bucket, safe='')}/{encoded_path}",
