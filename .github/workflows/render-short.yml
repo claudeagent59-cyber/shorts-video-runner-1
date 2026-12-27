@@ -110,6 +110,7 @@ jobs:
           fi
           if [ "$STEP_OUTCOME" != "success" ]; then
             STATUS="failed"
+            ERROR_MSG="${ERROR_MSG:-A prior workflow step failed before rendering completed.}"
           fi
           STATUS="${STATUS:-failed}"
           BODY=$(jq -n \
