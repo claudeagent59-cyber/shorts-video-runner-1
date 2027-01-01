@@ -1,0 +1,368 @@
+name: Multi-channel Shorts
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: YouTube channel and render profile
+        required: true
+        type: choice
+        options:
+          - DanClips
+          - WhyDidTheyBuildThat
+          - LoghzAlTasmim
+      topic_or_prompt:
+        description: Story or topic to produce
+        required: true
+        type: string
+      upload:
+        description: Upload the rendered Short to YouTube
+        required: true
+        default: true
+        type: boolean
+  repository_dispatch:
+    types:
+      - generate-short
+
+permissions:
+  contents: read
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      channel: ${{ steps.prepare.outputs.channel }}
+      requested_render_profile: ${{ steps.prepare.outputs.render_profile }}
+      requested_overlay_mode: ${{ steps.prepare.outputs.overlay_mode }}
+      session_id: ${{ steps.prepare.outputs.session_id }}
+      upload: ${{ steps.prepare.outputs.upload }}
+      topic: ${{ steps.prepare.outputs.topic }}
+      callback_url: ${{ steps.prepare.outputs.callback_url }}
+      chat_id: ${{ steps.prepare.outputs.chat_id }}
+      title: ${{ steps.metadata.outputs.title }}
+      description: ${{ steps.metadata.outputs.description }}
+      tags_json: ${{ steps.metadata.outputs.tags_json }}
+      video_url: ${{ steps.render.outputs.video_url }}
+      preview_video_url: ${{ steps.render.outputs.preview_video_url }}
+      thumbnail_url: ${{ steps.render.outputs.thumbnail_url }}
+      youtube_video_id: ${{ steps.publish.outputs.youtube_video_id }}
+      youtube_url: ${{ steps.publish.outputs.youtube_url }}
+      error: ${{ steps.status.outputs.error }}
+      final_status: ${{ steps.status.outputs.final_status }}
+    steps:
+      - name: Check out the runner
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install cloud rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core jq
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          npm install --prefix "$RUNNER_TEMP/short-render-deps" --no-audit --no-fund remotion @remotion/cli three
+
+      - name: Resolve trigger payload and channel
+        id: prepare
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TOPIC: ${{ inputs.topic_or_prompt }}
+          INPUT_UPLOAD: ${{ inputs.upload }}
+          DEFAULT_CALLBACK_URL: ${{ vars.N8N_CALLBACK_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import uuid
+
+          event_name = os.environ["EVENT_NAME"]
+          payload = {}
+          if event_name == "repository_dispatch":
+              with open(os.environ["EVENT_PATH"], encoding="utf-8") as event_file:
+                  payload = json.load(event_file).get("client_payload") or {}
+
+          channel = os.environ.get("INPUT_CHANNEL", "").strip()
+          topic = os.environ.get("INPUT_TOPIC", "").strip()
+          upload_value = os.environ.get("INPUT_UPLOAD", "").strip().lower()
+          if event_name == "repository_dispatch":
+              channel = str(payload.get("channel", channel)).strip()
+              topic = str(payload.get("topic_or_prompt", topic)).strip()
+              upload_value = str(payload.get("upload", "true")).strip().lower()
+
+          if channel not in {"DanClips", "WhyDidTheyBuildThat", "LoghzAlTasmim"}:
+              raise SystemExit("channel must be DanClips, WhyDidTheyBuildThat, or LoghzAlTasmim")
+          if not topic:
+              raise SystemExit("topic_or_prompt is required")
+          if len(topic) > 5000:
+              raise SystemExit("topic_or_prompt must be 5000 characters or fewer")
+          if upload_value not in {"", "true", "false"}:
+              raise SystemExit("upload must be a boolean")
+
+          session_id = str(payload.get("session_id") or f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}')
+          if not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
+              raise SystemExit("session_id may contain only letters, numbers, underscores, and hyphens")
+          default_callback_url = os.environ.get("DEFAULT_CALLBACK_URL", "").strip()
+          callback_url = str(payload.get("callback_url") or default_callback_url).strip()
+          if callback_url and not callback_url.startswith("https://"):
+              raise SystemExit("callback_url must use HTTPS")
+
+          render_profile, overlay_mode, tts_voice = {
+              "DanClips": ("flat-2d-on-stylized-3d", "none", "en-US-ChristopherNeural"),
+              "WhyDidTheyBuildThat": ("dual-channel-shorts", "dual-channel-shorts", "en-US-ChristopherNeural"),
+              "LoghzAlTasmim": ("dual-channel-shorts-ar", "dual-channel-shorts", "ar-EG-SalmaNeural"),
+          }[channel]
+          values = {
+              "channel": channel,
+              "render_profile": render_profile,
+              "overlay_mode": overlay_mode,
+              "tts_voice": tts_voice,
+              "topic": topic,
+              "upload": upload_value or "true",
+              "session_id": session_id,
+              "callback_url": callback_url,
+              "callback_trusted": str(bool(default_callback_url) and callback_url == default_callback_url).lower(),
+              "chat_id": str(payload.get("chat_id") or ""),
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for key, value in values.items():
+                  delimiter = f"ghadelimiter_{uuid.uuid4().hex}"
+                  output.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
+          PY
+
+      - name: Build title, description, tags, and render payload
+        id: metadata
+        env:
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          TOPIC: ${{ steps.prepare.outputs.topic }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import uuid
+
+          channel = os.environ["CHANNEL"]
+          topic = os.environ["TOPIC"]
+          channel_tags = {
+              "DanClips": ["DanClips", "explainer"],
+              "WhyDidTheyBuildThat": ["WhyDidTheyBuildThat", "engineering"],
+              "LoghzAlTasmim": ["لغز_التصميم", "تصميم", "هندسة"],
+          }
+          tags = ["Shorts", *channel_tags[channel]]
+          title = topic.splitlines()[0][:95].strip() or channel
+          description = f"{topic}\n\n" + " ".join(f"#{tag.replace(' ', '')}" for tag in tags)
+          payload = {
+              "title": title,
+              "description": description,
+              "tags": tags,
+              "payload": {
+                  "scenes": [{
+                      "narration": topic,
+                      "caption": topic,
+                      "visual_prompt": topic,
+                  }]
+              },
+          }
+          outputs = {
+              "title": title,
+              "description": description,
+              "tags_json": json.dumps(tags, ensure_ascii=False),
+              "payload_json": json.dumps(payload, ensure_ascii=False),
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for key, value in outputs.items():
+                  delimiter = f"ghadelimiter_{uuid.uuid4().hex}"
+                  output.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
+          PY
+
+      - name: Record job started in Supabase Storage
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          RENDER_PROFILE: ${{ steps.prepare.outputs.render_profile }}
+          OVERLAY_MODE: ${{ steps.prepare.outputs.overlay_mode }}
+          SESSION_ID: ${{ steps.prepare.outputs.session_id }}
+        run: |
+          SUPABASE_URL="${SUPABASE_URL%/}"
+          BODY=$(jq -n \
+            --arg session_id "$SESSION_ID" \
+            --arg channel "$CHANNEL" \
+            --arg render_profile "$RENDER_PROFILE" \
+            --arg overlay_mode "$OVERLAY_MODE" \
+            --arg status "rendering" \
+            --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{session_id:$session_id, channel:$channel, render_profile:$render_profile, overlay_mode:$overlay_mode, status:$status, updated_at:$updated_at}')
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -H "x-upsert: true" \
+            --data "$BODY" \
+            "$SUPABASE_URL/storage/v1/object/$SUPABASE_BUCKET/jobs/$SESSION_ID/status.json"
+
+      - name: Render vertical Short and upload assets to Supabase
+        id: render
+        env:
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          REQUESTED_RENDER_PROFILE: ${{ steps.prepare.outputs.render_profile }}
+          REQUESTED_OVERLAY_MODE: ${{ steps.prepare.outputs.overlay_mode }}
+          SESSION_ID: ${{ steps.prepare.outputs.session_id }}
+          PAYLOAD_JSON: ${{ steps.metadata.outputs.payload_json }}
+          RESOLUTION: 1080x1920
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+          TTS_VOICE: ${{ steps.prepare.outputs.tts_voice }}
+        run: python scripts/render_short.py
+
+      - name: Validate selected channel YouTube credentials
+        if: ${{ steps.prepare.outputs.upload == 'true' }}
+        env:
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          YOUTUBE_CLIENT_ID: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_CLIENT_ID || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_ID || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_CLIENT_ID || '' }}
+          YOUTUBE_CLIENT_SECRET: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_CLIENT_SECRET || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_SECRET || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_CLIENT_SECRET || '' }}
+          YOUTUBE_REFRESH_TOKEN: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_REFRESH_TOKEN || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_REFRESH_TOKEN || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_REFRESH_TOKEN || '' }}
+        run: |
+          if [ -z "$YOUTUBE_CLIENT_ID" ] || [ -z "$YOUTUBE_CLIENT_SECRET" ] || [ -z "$YOUTUBE_REFRESH_TOKEN" ]; then
+            echo "::error::YouTube OAuth secrets are incomplete for $CHANNEL."
+            exit 1
+          fi
+
+      - name: Upload Short to selected YouTube channel
+        id: publish
+        if: ${{ steps.prepare.outputs.upload == 'true' }}
+        env:
+          SESSION_ID: ${{ steps.prepare.outputs.session_id }}
+          VIDEO_URL: ${{ steps.render.outputs.video_url }}
+          THUMBNAIL_URL: ${{ steps.render.outputs.thumbnail_url }}
+          TITLE: ${{ steps.metadata.outputs.title }}
+          DESCRIPTION: ${{ steps.metadata.outputs.description }}
+          TAGS: ${{ steps.metadata.outputs.tags_json }}
+          PRIVACY_STATUS: private
+          CALLBACK_URL: ""
+          RENDER_CALLBACK_SECRET: ${{ secrets.RENDER_CALLBACK_SECRET }}
+          YOUTUBE_CLIENT_ID: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_CLIENT_ID || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_ID || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_CLIENT_ID || '' }}
+          YOUTUBE_CLIENT_SECRET: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_CLIENT_SECRET || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_SECRET || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_CLIENT_SECRET || '' }}
+          YOUTUBE_REFRESH_TOKEN: ${{ steps.prepare.outputs.channel == 'DanClips' && secrets.YOUTUBE_REFRESH_TOKEN || steps.prepare.outputs.channel == 'WhyDidTheyBuildThat' && secrets.YOUTUBE_WHYDIDTHEYBUILDTHAT_REFRESH_TOKEN || steps.prepare.outputs.channel == 'LoghzAlTasmim' && secrets.YOUTUBE_LOGHZALTASMIM_REFRESH_TOKEN || '' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+        run: python scripts/publish_short.py
+
+      - name: Record final job status in Supabase Storage
+        id: status
+        if: always() && steps.prepare.outcome == 'success'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
+          SESSION_ID: ${{ steps.prepare.outputs.session_id }}
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          RENDER_PROFILE: ${{ steps.prepare.outputs.render_profile }}
+          OVERLAY_MODE: ${{ steps.prepare.outputs.overlay_mode }}
+          UPLOAD: ${{ steps.prepare.outputs.upload }}
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          RENDER_ERROR: ${{ steps.render.outputs.error }}
+          PUBLISH_ERROR: ${{ steps.publish.outputs.error }}
+          VIDEO_URL: ${{ steps.render.outputs.video_url }}
+          YOUTUBE_URL: ${{ steps.publish.outputs.youtube_url }}
+        run: |
+          SUPABASE_URL="${SUPABASE_URL%/}"
+          STATUS=rendered
+          if [ "$RENDER_OUTCOME" != "success" ]; then
+            STATUS=failed
+          elif [ "$UPLOAD" = "true" ] && [ "$PUBLISH_OUTCOME" != "success" ]; then
+            STATUS=failed
+          elif [ "$UPLOAD" = "true" ]; then
+            STATUS=completed
+          fi
+          ERROR_MSG=""
+          if [ "$STATUS" = "failed" ]; then
+            ERROR_MSG="${RENDER_ERROR:-${PUBLISH_ERROR:-The render or upload step failed.}}"
+          fi
+          ERROR_MSG=$(printf '%s' "$ERROR_MSG" | tr '\n' ' ' | cut -c1-1000)
+          BODY=$(jq -n \
+            --arg session_id "$SESSION_ID" \
+            --arg channel "$CHANNEL" \
+            --arg render_profile "$RENDER_PROFILE" \
+            --arg overlay_mode "$OVERLAY_MODE" \
+            --arg status "$STATUS" \
+            --arg error "$ERROR_MSG" \
+            --arg video_url "${VIDEO_URL:-}" \
+            --arg youtube_url "${YOUTUBE_URL:-}" \
+            --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{session_id:$session_id, channel:$channel, render_profile:$render_profile, overlay_mode:$overlay_mode, status:$status, error:$error, video_url:$video_url, youtube_url:$youtube_url, updated_at:$updated_at}')
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -H "x-upsert: true" \
+            --data "$BODY" \
+            "$SUPABASE_URL/storage/v1/object/$SUPABASE_BUCKET/jobs/$SESSION_ID/status.json"
+          echo "final_status=$STATUS" >> "$GITHUB_OUTPUT"
+          printf 'error=%s\n' "$ERROR_MSG" >> "$GITHUB_OUTPUT"
+
+      - name: Notify Telegram bot or n8n webhook
+        if: always() && steps.prepare.outcome == 'success' && steps.prepare.outputs.callback_url != ''
+        env:
+          CALLBACK_URL: ${{ steps.prepare.outputs.callback_url }}
+          CALLBACK_SECRET: ${{ secrets.RENDER_CALLBACK_SECRET }}
+          CALLBACK_TRUSTED: ${{ steps.prepare.outputs.callback_trusted }}
+          CHAT_ID: ${{ steps.prepare.outputs.chat_id }}
+          SESSION_ID: ${{ steps.prepare.outputs.session_id }}
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          UPLOAD: ${{ steps.prepare.outputs.upload }}
+          STATUS: ${{ steps.status.outputs.final_status || 'failed' }}
+          VIDEO_URL: ${{ steps.render.outputs.video_url }}
+          PREVIEW_VIDEO_URL: ${{ steps.render.outputs.preview_video_url }}
+          THUMBNAIL_URL: ${{ steps.render.outputs.thumbnail_url }}
+          YOUTUBE_URL: ${{ steps.publish.outputs.youtube_url }}
+          TITLE: ${{ steps.metadata.outputs.title }}
+          DESCRIPTION: ${{ steps.metadata.outputs.description }}
+          TAGS_JSON: ${{ steps.metadata.outputs.tags_json }}
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          ERROR_MSG: ${{ steps.status.outputs.error }}
+        run: |
+          if [ "$RENDER_OUTCOME" != "success" ] || { [ "$UPLOAD" = "true" ] && [ "$PUBLISH_OUTCOME" != "success" ]; }; then
+            STATUS=failed
+          fi
+          BODY=$(jq -n \
+            --arg chat_id "$CHAT_ID" \
+            --arg session_id "$SESSION_ID" \
+            --arg channel "$CHANNEL" \
+            --arg status "$STATUS" \
+            --arg error "${ERROR_MSG:-}" \
+            --arg video_url "${VIDEO_URL:-}" \
+            --arg preview_video_url "${PREVIEW_VIDEO_URL:-}" \
+            --arg thumbnail_url "${THUMBNAIL_URL:-}" \
+            --arg youtube_url "${YOUTUBE_URL:-}" \
+            --arg title "${TITLE:-}" \
+            --arg description "${DESCRIPTION:-}" \
+            --argjson tags "${TAGS_JSON:-[]}" \
+            '{chat_id:$chat_id, session_id:$session_id, channel:$channel, status:$status, error:$error, video_url:$video_url, preview_video_url:$preview_video_url, thumbnail_url:$thumbnail_url, youtube_url:$youtube_url, title:$title, description:$description, tags:$tags}')
+          if [ "$CALLBACK_TRUSTED" = "true" ] && [ -n "$CALLBACK_SECRET" ]; then
+            curl --fail --silent --show-error -X POST \
+              -H "Content-Type: application/json" \
+              -H "X-Render-Secret: $CALLBACK_SECRET" \
+              --data "$BODY" -- "$CALLBACK_URL"
+          else
+            curl --fail --silent --show-error -X POST \
+              -H "Content-Type: application/json" \
+              --data "$BODY" -- "$CALLBACK_URL"
+          fi

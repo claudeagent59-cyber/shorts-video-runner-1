@@ -30,7 +30,8 @@ def set_output(key: str, value: str) -> None:
 
 async def generate_tts(text: str, out_mp3: Path) -> None:
     await edge_tts.Communicate(
-        text or "Automated Short", "en-US-ChristopherNeural"
+        text or "Automated Short",
+        os.environ.get("TTS_VOICE", "en-US-ChristopherNeural"),
     ).save(str(out_mp3))
 
 

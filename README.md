@@ -17,10 +17,20 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 | `YOUTUBE_CLIENT_ID` | OAuth client ID for YouTube Data API v3 |
 | `YOUTUBE_CLIENT_SECRET` | OAuth client secret |
 | `YOUTUBE_REFRESH_TOKEN` | OAuth refresh token authorized for the channel |
+| `YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_ID` | Optional channel-specific OAuth client ID |
+| `YOUTUBE_WHYDIDTHEYBUILDTHAT_CLIENT_SECRET` | Optional channel-specific OAuth client secret |
+| `YOUTUBE_WHYDIDTHEYBUILDTHAT_REFRESH_TOKEN` | OAuth refresh token for WhyDidTheyBuildThat |
+| `YOUTUBE_LOGHZALTASMIM_CLIENT_ID` | Optional channel-specific OAuth client ID |
+| `YOUTUBE_LOGHZALTASMIM_CLIENT_SECRET` | Optional channel-specific OAuth client secret |
+| `YOUTUBE_LOGHZALTASMIM_REFRESH_TOKEN` | OAuth refresh token for LoghzAlTasmim |
 
 The Supabase bucket must allow public reads for the generated asset URLs to be
 downloadable by the publishing runner. Keep its service-role key and YouTube
 OAuth credentials in GitHub Secrets; do not put credentials in workflow inputs.
+The generic YouTube OAuth secrets are used for DanClips. Add the channel-specific
+secrets above before enabling uploads for either of the other channels.
+`N8N_CALLBACK_URL` may be configured as an Actions repository variable for a
+trusted completion webhook; it is not a secret.
 
 ## Render a short
 
@@ -56,3 +66,20 @@ workflow can be retried. If `YOUTUBE_REFRESH_TOKEN` is empty, the workflow
 skips YouTube and leaves the Supabase assets in place. When configured, the
 script posts the YouTube video ID, URL, status, and any error to the callback
 URL using the `X-Render-Secret` header.
+
+## Multi-channel production
+
+Run **Actions → Multi-channel Shorts** with a channel, topic, and upload choice.
+The `generate-short` `repository_dispatch` event accepts `channel` and
+`topic_or_prompt` in `client_payload`; it also accepts optional `upload`,
+`session_id`, `callback_url`, and `chat_id`. The workflow renders on an Ubuntu
+Actions runner, stores assets and job status in Supabase Storage, and sends a
+completion callback when one is configured.
+
+This repository currently has no Remotion composition, Three.js scene, story
+generator, or `dual-channel-shorts` overlay implementation. Although the workflow
+installs Remotion and Three.js and records the selected render/overlay profile,
+the video itself is still produced by the existing Python/Pillow/FFmpeg renderer;
+it uses the supplied topic as narration and caption text. The channel-specific
+voice is selected, but the requested character/background and split-overlay
+visuals require renderer assets/code that are not present here.
