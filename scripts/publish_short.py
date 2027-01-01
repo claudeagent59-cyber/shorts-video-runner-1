@@ -3,6 +3,7 @@ import os
 import re
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -14,6 +15,15 @@ from googleapiclient.http import MediaFileUpload
 
 YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 YOUTUBE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
+
+def set_output(key: str, value: str) -> None:
+    output_file = os.environ.get("GITHUB_OUTPUT")
+    if not output_file:
+        return
+    delimiter = f"ghadelimiter_{uuid.uuid4().hex}"
+    with open(output_file, "a", encoding="utf-8") as output:
+        output.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
 
 
 def download_file(url: str, destination: Path) -> None:
@@ -187,6 +197,10 @@ def main() -> None:
                 error = str(exc)[:1000]
             status = "failed"
 
+    set_output("status", status)
+    set_output("youtube_video_id", video_id)
+    set_output("youtube_url", youtube_url)
+    set_output("error", error)
     if status == "failed":
         raise SystemExit(1)
 
